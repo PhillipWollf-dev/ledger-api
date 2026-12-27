@@ -24,6 +24,7 @@ builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<JournalService>();
 builder.Services.AddScoped<RecurringEntryService>();
 builder.Services.AddScoped<ImportService>();
+builder.Services.AddScoped<ReportService>();
 builder.Services.AddSingleton<TimeProvider, DatabaseClock>();
 
 // Lives as long as the app, so it makes its own scope for each piece of work.

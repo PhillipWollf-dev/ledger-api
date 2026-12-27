@@ -62,6 +62,14 @@ public class OwnershipTests(LedgerApi api) : ApiTest(api)
         Assert.Empty((await stranger.GetFromJsonAsync<List<AccountResponse>>("/api/accounts", LedgerApi.Json))!);
         Assert.Empty((await stranger.GetFromJsonAsync<BalancesResponse>(
             "/api/accounts/balances?asOf=2026-12-31", LedgerApi.Json))!.Accounts);
+        Assert.Empty((await stranger.GetFromJsonAsync<TrialBalanceResponse>(
+            "/api/reports/trial-balance", LedgerApi.Json))!.Accounts);
+        var income = await stranger.GetFromJsonAsync<IncomeStatementResponse>(
+            "/api/reports/income-statement?from=2026-01-01&to=2026-12-31", LedgerApi.Json);
+        Assert.Empty(income!.Income.Accounts);
+        var sheet = await stranger.GetFromJsonAsync<BalanceSheetResponse>("/api/reports/balance-sheet", LedgerApi.Json);
+        Assert.Equal((0m, 0m), (sheet!.Assets.Total, sheet.RetainedEarnings));
+
         foreach (var url in new[] { "/api/journal-entries", $"/api/journal-entries?accountId={checking.Id}" })
         {
             var page = await stranger.GetFromJsonAsync<JournalEntryPage>(url, LedgerApi.Json);
