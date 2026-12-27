@@ -6,8 +6,6 @@ namespace Ledger.Tests;
 /// <summary>Goes around the API with plain SQL, to prove the database protects itself.</summary>
 public class DatabaseRulesTests(LedgerApi api) : ApiTest(api)
 {
-    private readonly string _connectionString = api.ConnectionString;
-
     [Theory]
     [InlineData(100, 100, true)]
     [InlineData(100, 99, false)]
@@ -45,10 +43,10 @@ public class DatabaseRulesTests(LedgerApi api) : ApiTest(api)
     }
 
     // Only this file's own values go into these strings. Real code uses parameters.
-    private static string Entry(out Guid id)
+    private string Entry(out Guid id)
     {
         id = Guid.NewGuid();
-        return $"""INSERT INTO "JournalEntries" VALUES ('{id}', '2026-01-01', 'Raw SQL', now());""";
+        return $"""INSERT INTO "JournalEntries" ("Id", "UserId", "Date", "Description", "CreatedAt") VALUES ('{id}', '{User.Id}', '2026-01-01', 'Raw SQL', now());""";
     }
 
     private static string Line(Guid entry, int number, Guid account, string side, int amount) =>
@@ -56,7 +54,7 @@ public class DatabaseRulesTests(LedgerApi api) : ApiTest(api)
 
     private async Task Run(string sql)
     {
-        await using var connection = new NpgsqlConnection(_connectionString);
+        await using var connection = new NpgsqlConnection(Api.ConnectionString);
         await connection.OpenAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         await using var command = new NpgsqlCommand(sql, connection, transaction);

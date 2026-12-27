@@ -5,6 +5,7 @@ namespace Ledger.Tests;
 /// <summary>The accounting rules on their own: no database, no HTTP.</summary>
 public class JournalEntryTests
 {
+    private static readonly Guid User = Guid.NewGuid();
     private static readonly DateOnly Date = new(2026, 1, 15);
     private static readonly Guid Checking = Guid.NewGuid();
     private static readonly Guid Rent = Guid.NewGuid();
@@ -14,7 +15,7 @@ public class JournalEntryTests
     private static NewLine Credit(Guid account, decimal amount) => new(account, EntrySide.Credit, amount);
 
     private static JournalEntry Create(params NewLine[] lines) =>
-        JournalEntry.Create(Date, "Test", lines, DateTimeOffset.UnixEpoch);
+        JournalEntry.Create(User, Date, "Test", lines, DateTimeOffset.UnixEpoch);
 
     [Fact]
     public void Balanced_entry_is_created_with_its_lines_in_order()
@@ -65,7 +66,7 @@ public class JournalEntryTests
     [InlineData("nul\0")]
     public void Bad_descriptions_are_rejected(string description) =>
         Assert.Throws<LedgerRuleException>(() => JournalEntry.Create(
-            Date, description, [Debit(Rent, 1m), Credit(Checking, 1m)], DateTimeOffset.UnixEpoch));
+            User, Date, description, [Debit(Rent, 1m), Credit(Checking, 1m)], DateTimeOffset.UnixEpoch));
 
     [Theory]
     [InlineData(AccountType.Asset, EntrySide.Debit)]

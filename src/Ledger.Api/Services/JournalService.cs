@@ -1,3 +1,4 @@
+using Ledger.Api.Auth;
 using Ledger.Api.Contracts;
 using Ledger.Api.Data;
 using Ledger.Api.Domain;
@@ -5,17 +6,20 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Ledger.Api.Services;
 
-public class JournalService(LedgerDbContext db, TimeProvider clock)
+public class JournalService(LedgerDbContext db, CurrentUser user, TimeProvider clock)
 {
     public async Task<JournalEntry> PostAsync(PostJournalEntryRequest request, CancellationToken ct)
     {
         var entry = JournalEntry.Create(
+            user.RequiredId,
             request.Date,
             request.Description,
             [.. request.Lines.Select(l => new NewLine(l.AccountId, l.Side, l.Amount))],
             clock.GetUtcNow());
 
         var accountIds = entry.Lines.Select(l => l.AccountId).Distinct().ToList();
+        // Only finds this user's accounts, so someone else's account looks the same as
+        // one that doesn't exist.
         var known = await db.Accounts.Where(a => accountIds.Contains(a.Id)).Select(a => a.Id).ToListAsync(ct);
         var missing = accountIds.Except(known).ToList();
         if (missing.Count > 0)

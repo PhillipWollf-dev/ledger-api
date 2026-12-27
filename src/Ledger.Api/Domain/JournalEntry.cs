@@ -20,6 +20,8 @@ public class JournalEntry
     private readonly List<JournalLine> _lines = [];
 
     public Guid Id { get; private set; }
+    /// <summary>Whose books this entry is in.</summary>
+    public Guid UserId { get; private set; }
     /// <summary>The day it counts for in reports. A date, not a time.</summary>
     public DateOnly Date { get; private set; }
     public string Description { get; private set; } = null!;
@@ -30,7 +32,7 @@ public class JournalEntry
     private JournalEntry() { } // EF Core creates objects through this.
 
     public static JournalEntry Create(
-        DateOnly date, string description, IReadOnlyList<NewLine> lines, DateTimeOffset now)
+        Guid userId, DateOnly date, string description, IReadOnlyList<NewLine> lines, DateTimeOffset now)
     {
         description = Text.Clean(description, "A description", MaxDescriptionLength);
         if (lines.Count is < 2 or > MaxLines)
@@ -55,6 +57,7 @@ public class JournalEntry
         var entry = new JournalEntry
         {
             Id = Guid.CreateVersion7(),
+            UserId = userId,
             Date = date,
             Description = description,
             CreatedAt = now,

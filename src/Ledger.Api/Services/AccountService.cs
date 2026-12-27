@@ -1,3 +1,4 @@
+using Ledger.Api.Auth;
 using Ledger.Api.Contracts;
 using Ledger.Api.Data;
 using Ledger.Api.Domain;
@@ -6,12 +7,12 @@ using Npgsql;
 
 namespace Ledger.Api.Services;
 
-public class AccountService(LedgerDbContext db, TimeProvider clock)
+public class AccountService(LedgerDbContext db, CurrentUser user, TimeProvider clock)
 {
-    /// <returns>The new account, or null if the code is already taken.</returns>
+    /// <returns>The new account, or null if this user already has one with that code.</returns>
     public async Task<Account?> CreateAsync(CreateAccountRequest request, CancellationToken ct)
     {
-        var account = Account.Create(request.Code, request.Name, request.Type, clock.GetUtcNow());
+        var account = Account.Create(user.RequiredId, request.Code, request.Name, request.Type, clock.GetUtcNow());
         db.Accounts.Add(account);
         try
         {
@@ -48,8 +49,8 @@ public class AccountService(LedgerDbContext db, TimeProvider clock)
             .ToListAsync(ct);
 
         var totals = await (
-            from line in db.JournalLines
-            join entry in db.JournalEntries on line.JournalEntryId equals entry.Id
+            from entry in db.JournalEntries
+            from line in entry.Lines
             where entry.Date <= date && (accountId == null || line.AccountId == accountId)
             group line by new { line.AccountId, line.Side } into g
             select new { g.Key.AccountId, g.Key.Side, Total = g.Sum(l => l.Amount) }

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -25,6 +26,9 @@ public class LedgerApi : WebApplicationFactory<Program>, IAsyncLifetime
         Converters = { new JsonStringEnumConverter() },
     };
 
+    /// <summary>A fixed key, so tests can forge tokens and check they're refused.</summary>
+    public const string JwtKey = "test-signing-key-that-is-long-enough-for-every-hmac-algorithm-1234";
+
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:16-alpine").Build();
 
     public string ConnectionString => _postgres.GetConnectionString();
@@ -42,8 +46,11 @@ public class LedgerApi : WebApplicationFactory<Program>, IAsyncLifetime
         await _postgres.DisposeAsync();
     }
 
-    protected override void ConfigureWebHost(IWebHostBuilder builder) =>
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
         builder.UseSetting("ConnectionStrings:Ledger", ConnectionString);
+        builder.UseSetting("Jwt:Key", JwtKey);
+    }
 }
 
 /// <summary>Shares one API and database between the test classes, because starting them takes seconds.</summary>
@@ -53,11 +60,31 @@ public class LedgerApiCollection : ICollectionFixture<LedgerApi>
     public const string Name = "Ledger API";
 }
 
-/// <summary>Shared helpers. Every test makes its own accounts, so tests can't affect each other.</summary>
+/// <summary>Shared helpers. Every test signs in as a brand-new user, so tests can't affect each other.</summary>
 [Collection(LedgerApiCollection.Name)]
-public abstract class ApiTest(LedgerApi api)
+public abstract class ApiTest(LedgerApi api) : IAsyncLifetime
 {
-    protected HttpClient Client { get; } = api.CreateClient();
+    protected const string Password = "a long test password";
+
+    protected LedgerApi Api { get; } = api;
+    protected UserResponse User { get; private set; } = null!;
+    /// <summary>Signed in as <see cref="User"/>.</summary>
+    protected HttpClient Client { get; private set; } = null!;
+
+    public async Task InitializeAsync() => (Client, User) = await SignInAsNewUser();
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    protected async Task<(HttpClient, UserResponse)> SignInAsNewUser()
+    {
+        var client = Api.CreateClient();
+        var credentials = new { email = $"{Guid.NewGuid():N}@example.com", password = Password };
+        var user = await Read<UserResponse>(
+            await client.PostAsJsonAsync("/api/auth/register", credentials), HttpStatusCode.Created);
+        var token = await Read<TokenResponse>(
+            await client.PostAsJsonAsync("/api/auth/login", credentials), HttpStatusCode.OK);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
+        return (client, user);
+    }
 
     protected static string NewCode() => Guid.NewGuid().ToString("N")[..12];
 

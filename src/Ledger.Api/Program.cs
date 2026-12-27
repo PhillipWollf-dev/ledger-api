@@ -1,9 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Ledger.Api;
+using Ledger.Api.Auth;
 using Ledger.Api.Data;
 using Ledger.Api.Services;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,11 +23,54 @@ builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<JournalService>();
 builder.Services.AddSingleton(TimeProvider.System);
 
+// Identity stores users and checks passwords. JWT carries "who you are" on each request.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<CurrentUser>();
+builder.Services.AddScoped<AuthService>();
+builder.Services.AddIdentityCore<AppUser>(o =>
+    {
+        o.User.RequireUniqueEmail = true;
+        o.User.AllowedUserNameCharacters = ""; // the user name is the email, which has its own check
+        o.Password.RequiredLength = 12;
+        o.Password.RequireDigit = o.Password.RequireLowercase = false;
+        o.Password.RequireUppercase = o.Password.RequireNonAlphanumeric = false;
+        o.Lockout.MaxFailedAccessAttempts = 5;
+        o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
+    })
+    .AddEntityFrameworkStores<LedgerDbContext>()
+    .AddSignInManager();
+
+var jwt = JwtOptions.Load(builder.Configuration, builder.Environment);
+builder.Services.AddSingleton(jwt);
+builder.Services.AddSingleton<TokenService>();
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
+{
+    o.MapInboundClaims = false; // keep the claim called "sub" instead of renaming it
+    o.TokenValidationParameters = jwt.ValidationParameters;
+});
+// Locked by default: an endpoint needs a token unless it says [AllowAnonymous].
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+
 builder.Services.AddControllers().AddJsonOptions(o => ConfigureJson(o.JsonSerializerOptions));
 builder.Services.ConfigureHttpJsonOptions(o => ConfigureJson(o.SerializerOptions)); // used by the OpenAPI document
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<LedgerRuleExceptionHandler>();
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(o => o.AddDocumentTransformer((document, _, _) =>
+{
+    // Gives Swagger its "Authorize" button.
+    document.Components ??= new OpenApiComponents();
+    document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+    document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        Description = "Paste the accessToken from POST /api/auth/login.",
+    };
+    document.Security = [new() { [new OpenApiSecuritySchemeReference("Bearer", document)] = [] }];
+    return Task.CompletedTask;
+}));
 
 var app = builder.Build();
 
@@ -33,13 +81,16 @@ app.UseStatusCodePages(); // gives bare 404s and similar a JSON body too
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    app.MapOpenApi().AllowAnonymous();
     app.UseSwaggerUI(o => o.SwaggerEndpoint("/openapi/v1.json", "Ledger API")); // /swagger
 }
 else
 {
     app.UseHttpsRedirection();
 }
+
+app.UseAuthentication(); // who are you? (reads the token)
+app.UseAuthorization();  // are you allowed in?
 
 app.MapControllers();
 

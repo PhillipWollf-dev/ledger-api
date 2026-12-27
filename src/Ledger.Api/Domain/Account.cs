@@ -25,6 +25,8 @@ public class Account
     public const int MaxNameLength = 100;
 
     public Guid Id { get; private set; }
+    /// <summary>Whose books this account is in.</summary>
+    public Guid UserId { get; private set; }
     public string Code { get; private set; } = null!;
     public string Name { get; private set; } = null!;
     public AccountType Type { get; private set; }
@@ -32,11 +34,13 @@ public class Account
 
     private Account() { } // EF Core creates objects through this.
 
-    public static Account Create(string code, string name, AccountType type, DateTimeOffset now)
+    public static Account Create(
+        Guid userId, string code, string name, AccountType type, DateTimeOffset now)
     {
         return new Account
         {
             Id = Guid.CreateVersion7(),
+            UserId = userId,
             Code = Text.Clean(code, "An account code", MaxCodeLength),
             Name = Text.Clean(name, "An account name", MaxNameLength),
             Type = type,
