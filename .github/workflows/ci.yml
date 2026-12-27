@@ -1,0 +1,69 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest # has Docker, which the tests use to start PostgreSQL
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet tool restore
+
+      # Warnings fail the build. That includes NuGet's warning about packages with known vulnerabilities.
+      - name: Build
+        run: dotnet build --configuration Release -warnaserror
+      - name: Check formatting
+        run: dotnet format --verify-no-changes --no-restore --exclude src/Ledger.Api/Data/Migrations
+      - name: Check that no migration is missing
+        run: dotnet ef migrations has-pending-model-changes --project src/Ledger.Api --configuration Release --no-build
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+      - name: Test
+        run: dotnet test --configuration Release --no-build
+
+      - name: Publish
+        run: dotnet publish src/Ledger.Api --configuration Release --no-build --output publish
+      - uses: actions/upload-artifact@v7
+        with:
+          name: api
+          path: publish
+          retention-days: 7
+
+  # Only from main, only after the tests pass, and only once Azure is set up (docs/deploy-azure.md).
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_WEBAPP_NAME != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write # lets GitHub prove to Azure who it is, so there's no password to store
+    concurrency: deploy
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: api
+          path: publish
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          package: publish
+      - name: Check that it's up
+        run: curl --fail --silent --show-error --retry 20 --retry-delay 15 --retry-all-errors "https://$APP.azurewebsites.net/health"
+        env:
+          APP: ${{ vars.AZURE_WEBAPP_NAME }}

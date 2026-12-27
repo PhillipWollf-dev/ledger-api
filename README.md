@@ -1,13 +1,32 @@
 # Ledger API
 
-A double-entry accounting service. Every movement of money is recorded as a debit to one
-account and an equal credit to another, so the books always balance.
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 
-**Stack:** C# / .NET 10 (LTS), ASP.NET Core Web API, ASP.NET Core Identity + JWT, Entity
-Framework Core, PostgreSQL 16, CsvHelper, xUnit + Testcontainers.
+A double-entry accounting service in C# / .NET 10. Every movement of money is a debit to one account
+and an equal credit to another, so the books always balance, even when requests are retried, arrive
+at the same moment, or go around the API.
 
-> **Status: stage 5 of 6.** Not ready for the public internet yet: rate limiting comes with
-> deployment in stage 6.
+- **Balanced by construction:** the domain model refuses an unbalanced entry, and so does PostgreSQL.
+- **Safe to retry:** idempotency keys, enforced by unique indexes rather than by checks that can race.
+- **Permanent history:** mistakes are reversed, never edited, and every change is in an audit log.
+- **Private by default:** Identity + JWT login, and a query filter that limits every query to its user.
+- **Works while you sleep:** a background job posts recurring entries, once each, even after downtime
+  or on several servers.
+- **Reports:** trial balance, income statement and balance sheet.
+- **Tested where it counts:** over 140 tests, most against real PostgreSQL in Docker. Race conditions
+  are forced, not hoped for.
+
+**Stack:** ASP.NET Core Web API, Entity Framework Core, ASP.NET Core Identity, PostgreSQL 16,
+CsvHelper, xUnit, Testcontainers, GitHub Actions, Azure (Bicep).
+
+```mermaid
+flowchart LR
+    client([Client]) -->|JWT| limits[Rate limits] --> controllers[Controllers] --> services[Services]
+    worker[Background job] --> domain
+    services --> domain[Domain model:<br/>the accounting rules]
+    domain --> ef[EF Core:<br/>owner filter, audit log]
+    ef --> db[(PostgreSQL:<br/>constraints, triggers)]
+```
 
 ## Run it
 
@@ -64,7 +83,8 @@ dotnet test    # starts its own throwaway PostgreSQL, so only Docker has to be r
 Errors are JSON [problem details](https://www.rfc-editor.org/rfc/rfc9457): **400** the request
 is malformed, **401** no valid token, **404** not found (or someone else's), **409** it
 conflicts with what's already there (a taken code or email, an old `version`, an entry that's
-already reversed), **413** the file is too big, **422** the request is valid JSON but breaks an accounting rule.
+already reversed), **413** too big, **422** the request is valid JSON but breaks an accounting rule, **429** too many requests (wait for
+`Retry-After` seconds).
 
 **Retrying safely:** make a new `Idempotency-Key` (a GUID) for each new entry, and send the same
 key again if you didn't get an answer. You get the original entry back, plus the header
@@ -145,15 +165,25 @@ format to `yyyy-mm-dd` first.
 - **One currency.** Mixing currencies needs exchange rates and is out of scope.
 - **Unique indexes decide duplicates**, not a "does it exist?" query, which two simultaneous
   requests could both pass.
+- **Rate limits come in three sizes:** 120 requests a minute per user, 10 logins a minute per IP
+  address, and 5 imports a minute per user. Lockout protects one account from many guesses; the
+  login limit stops one address from trying many accounts. The counts are in memory, so several
+  servers would need a shared store such as Redis.
+- **Deployment has no stored password.** GitHub Actions proves its identity to Azure with a
+  short-lived token (OpenID Connect), and may only update this one app, only from `main`.
+- **Migrations run when the app starts**, behind a setting. That suits one small app. A bigger team
+  would run them as a separate step, with a database user the app itself doesn't have.
 - **Tests use real PostgreSQL.** EF Core's in-memory provider ignores constraints and triggers.
   Race tests hold a table lock until every request is waiting at its write, so they collide on
   every run instead of by luck.
 
 ## Roadmap
 
+Each stage has a guide in `docs/` that explains how it works and why.
+
 - [x] **1. Accounts, journal entries, balances**
 - [x] **2. Login (Identity + JWT); each user sees only their own books**
 - [x] **3. Idempotency keys, optimistic concurrency, reversing entries, audit log**
 - [x] **4. Recurring entries in the background, CSV import**
 - [x] **5. Trial balance, income statement, balance sheet**
-- [ ] 6. CI, rate limiting, deploy to Azure
+- [x] **6. CI, rate limiting, Azure setup** (steps in [docs/deploy-azure.md](docs/deploy-azure.md))

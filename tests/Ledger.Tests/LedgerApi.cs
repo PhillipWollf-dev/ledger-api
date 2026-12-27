@@ -53,6 +53,10 @@ public class LedgerApi : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseSetting("ConnectionStrings:Ledger", ConnectionString);
         builder.UseSetting("Jwt:Key", JwtKey);
+        // Every test comes from the same address. RateLimitTests uses its own, lower limits.
+        builder.UseSetting("RateLimits:RequestsPerMinute", "100000");
+        builder.UseSetting("RateLimits:AuthPerMinute", "100000");
+        builder.UseSetting("RateLimits:ImportsPerMinute", "100000");
         builder.ConfigureServices(services =>
         {
             // Password hashing is slow by design. Fewer rounds here, because every test signs in.

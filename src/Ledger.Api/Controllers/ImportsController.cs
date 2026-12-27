@@ -1,6 +1,7 @@
 using Ledger.Api.Contracts;
 using Ledger.Api.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Ledger.Api.Controllers;
 
@@ -10,7 +11,7 @@ namespace Ledger.Api.Controllers;
 public class ImportsController(ImportService imports) : ControllerBase
 {
     [HttpPost]
-    [RequestSizeLimit(2 * ImportService.MaxFileBytes)] // stops reading a huge upload early
+    [EnableRateLimiting(RateLimiting.Imports)]
     [EndpointSummary("Import entries from a CSV file: all of them, or none if any row is wrong")]
     [EndpointDescription(
         "Columns: date (2026-01-31), description, debit and credit (account codes), amount (1200.50). " +

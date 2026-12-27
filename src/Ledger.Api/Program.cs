@@ -13,6 +13,9 @@ using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Nothing here needs more. The default is 30 MB.
+builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 2 * ImportService.MaxFileBytes);
+
 // ---- Services (dependency injection) ----
 
 builder.Services.AddDbContext<LedgerDbContext>(options =>
@@ -60,6 +63,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
+builder.Services.AddLedgerRateLimits(builder.Configuration);
+
 builder.Services.AddControllers().AddJsonOptions(o => ConfigureJson(o.JsonSerializerOptions));
 builder.Services.ConfigureHttpJsonOptions(o => ConfigureJson(o.SerializerOptions)); // used by the OpenAPI document
 builder.Services.AddProblemDetails();
@@ -82,25 +87,42 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer((document, _, _) =>
 
 var app = builder.Build();
 
+// Handy for one small app. With several servers, or a database user that shouldn't be
+// allowed to change tables, run the migrations as a separate deployment step instead.
+if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+{
+    using var scope = app.Services.CreateScope();
+    await scope.ServiceProvider.GetRequiredService<LedgerDbContext>().Database.MigrateAsync();
+}
+
 // ---- Middleware pipeline: runs in this order for every request ----
 
-app.UseExceptionHandler();
+app.UseExceptionHandler(new ExceptionHandlerOptions
+{
+    // The server refuses some requests by throwing, such as a body that's too big. That's 413, not our 500.
+    StatusCodeSelector = e => e is BadHttpRequestException bad ? bad.StatusCode : StatusCodes.Status500InternalServerError,
+});
 app.UseStatusCodePages(); // gives bare 404s and similar a JSON body too
 
-if (app.Environment.IsDevelopment())
+if (!app.Environment.IsDevelopment())
 {
-    app.MapOpenApi().AllowAnonymous();
-    app.UseSwaggerUI(o => o.SwaggerEndpoint("/openapi/v1.json", "Ledger API")); // /swagger
-}
-else
-{
+    app.UseHsts(); // tells browsers to only ever use HTTPS here
     app.UseHttpsRedirection();
 }
+app.UseSwaggerUI(o => o.SwaggerEndpoint("/openapi/v1.json", "Ledger API")); // /swagger
 
 app.UseAuthentication(); // who are you? (reads the token)
+app.UseRateLimiter();    // are you asking too often? (needs to know who you are)
 app.UseAuthorization();  // are you allowed in?
 
 app.MapControllers();
+app.MapOpenApi().AllowAnonymous();
+app.MapGet("/", () => Results.Redirect("/swagger")).AllowAnonymous().ExcludeFromDescription();
+app.MapGet("/health", async (LedgerDbContext db, CancellationToken ct) =>
+        await db.Database.CanConnectAsync(ct)
+            ? Results.Ok(new { status = "Healthy" })
+            : Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, detail: "The database can't be reached."))
+    .AllowAnonymous().ExcludeFromDescription();
 
 app.Run();
 

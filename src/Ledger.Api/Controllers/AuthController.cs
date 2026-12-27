@@ -2,12 +2,14 @@ using Ledger.Api.Contracts;
 using Ledger.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Ledger.Api.Controllers;
 
 /// <summary>The only endpoints that work without a token (see the fallback policy in Program.cs).</summary>
 [ApiController]
 [AllowAnonymous]
+[EnableRateLimiting(RateLimiting.Auth)]
 [Route("api/auth")]
 [Produces("application/json")]
 public class AuthController(AuthService auth) : ControllerBase
