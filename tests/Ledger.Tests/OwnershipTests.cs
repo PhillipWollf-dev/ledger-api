@@ -16,6 +16,20 @@ public class OwnershipTests(LedgerApi api) : ApiTest(api)
         var salary = await CreateAccount(AccountType.Income);
         var entry = await Read<JournalEntryResponse>(
             await Post("2026-01-01", checking, salary, 100m), HttpStatusCode.Created);
+        var schedule = await Read<RecurringEntryResponse>(
+            await Client.SendAsync(new(HttpMethod.Post, "/api/recurring-entries")
+            {
+                Headers = { { "Idempotency-Key", "1" } },
+                Content = JsonContent.Create(new
+                {
+                    description = "Mine",
+                    debitAccountId = checking.Id,
+                    creditAccountId = salary.Id,
+                    amount = 1,
+                    frequency = "Monthly",
+                    startDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30),
+                }),
+            }), HttpStatusCode.Created);
         var (stranger, _) = await SignInAsNewUser();
 
         foreach (var url in new[]
@@ -23,6 +37,7 @@ public class OwnershipTests(LedgerApi api) : ApiTest(api)
             $"/api/accounts/{checking.Id}",
             $"/api/accounts/{checking.Id}/balance",
             $"/api/journal-entries/{entry.Id}",
+            $"/api/recurring-entries/{schedule.Id}",
         })
         {
             Assert.Equal(HttpStatusCode.OK, (await Client.GetAsync(url)).StatusCode); // the owner can
@@ -36,6 +51,11 @@ public class OwnershipTests(LedgerApi api) : ApiTest(api)
         await Read<ProblemDetails>(
             await stranger.PostAsJsonAsync($"/api/journal-entries/{entry.Id}/reverse", new { }),
             HttpStatusCode.NotFound);
+
+        await Read<ProblemDetails>(
+            await stranger.PostAsync($"/api/recurring-entries/{schedule.Id}/stop", null), HttpStatusCode.NotFound);
+        Assert.Empty((await stranger.GetFromJsonAsync<List<RecurringEntryResponse>>(
+            "/api/recurring-entries", LedgerApi.Json))!);
 
         var log = await stranger.GetFromJsonAsync<AuditLogPage>("/api/audit-log", LedgerApi.Json);
         Assert.Equal(0, log!.TotalCount);

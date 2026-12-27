@@ -159,6 +159,33 @@ namespace Ledger.Api.Data.Migrations
                     b.ToTable("AuditEvents");
                 });
 
+            modelBuilder.Entity("Ledger.Api.Domain.Import", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("EntryCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FileHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "FileHash")
+                        .IsUnique();
+
+                    b.ToTable("Imports");
+                });
+
             modelBuilder.Entity("Ledger.Api.Domain.JournalEntry", b =>
                 {
                     b.Property<Guid>("Id")
@@ -179,6 +206,12 @@ namespace Ledger.Api.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<Guid?>("ImportId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("RecurringEntryId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("ReversesEntryId")
                         .HasColumnType("uuid");
 
@@ -187,7 +220,12 @@ namespace Ledger.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ImportId");
+
                     b.HasIndex("ReversesEntryId")
+                        .IsUnique();
+
+                    b.HasIndex("RecurringEntryId", "Date")
                         .IsUnique();
 
                     b.HasIndex("UserId", "Date");
@@ -228,6 +266,77 @@ namespace Ledger.Api.Data.Migrations
 
                             t.HasCheckConstraint("CK_JournalLines_Side", "\"Side\" IN ('Debit', 'Credit')");
                         });
+                });
+
+            modelBuilder.Entity("Ledger.Api.Domain.RecurringEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("numeric(14,2)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreditAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DebitAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Frequency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateOnly?>("NextDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("PostedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset?>("StoppedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreditAccountId");
+
+                    b.HasIndex("DebitAccountId");
+
+                    b.HasIndex("NextDate");
+
+                    b.HasIndex("UserId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("RecurringEntries");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<System.Guid>", b =>
@@ -312,8 +421,27 @@ namespace Ledger.Api.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Ledger.Api.Domain.Import", b =>
+                {
+                    b.HasOne("Ledger.Api.Auth.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Ledger.Api.Domain.JournalEntry", b =>
                 {
+                    b.HasOne("Ledger.Api.Domain.Import", null)
+                        .WithMany()
+                        .HasForeignKey("ImportId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Ledger.Api.Domain.RecurringEntry", null)
+                        .WithMany()
+                        .HasForeignKey("RecurringEntryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Ledger.Api.Domain.JournalEntry", null)
                         .WithOne("ReversedBy")
                         .HasForeignKey("Ledger.Api.Domain.JournalEntry", "ReversesEntryId")
@@ -338,6 +466,27 @@ namespace Ledger.Api.Data.Migrations
                         .WithMany("Lines")
                         .HasForeignKey("JournalEntryId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Ledger.Api.Domain.RecurringEntry", b =>
+                {
+                    b.HasOne("Ledger.Api.Domain.Account", null)
+                        .WithMany()
+                        .HasForeignKey("CreditAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Ledger.Api.Domain.Account", null)
+                        .WithMany()
+                        .HasForeignKey("DebitAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Ledger.Api.Auth.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

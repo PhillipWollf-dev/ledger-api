@@ -12,18 +12,16 @@ public class LedgerRuleExceptionHandler(IProblemDetailsService problems) : IExce
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext context, Exception exception, CancellationToken ct)
     {
-        if (exception is not LedgerRuleException) return false;
+        if (exception is not LedgerRuleException broken) return false;
 
         context.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
-        return await problems.TryWriteAsync(new ProblemDetailsContext
+        var details = new ProblemDetails
         {
-            HttpContext = context,
-            ProblemDetails = new ProblemDetails
-            {
-                Status = StatusCodes.Status422UnprocessableEntity,
-                Title = "This breaks a ledger rule.",
-                Detail = exception.Message,
-            },
-        });
+            Status = StatusCodes.Status422UnprocessableEntity,
+            Title = "This breaks a ledger rule.",
+            Detail = broken.Message,
+        };
+        if (broken.Problems is not null) details.Extensions["problems"] = broken.Problems;
+        return await problems.TryWriteAsync(new ProblemDetailsContext { HttpContext = context, ProblemDetails = details });
     }
 }

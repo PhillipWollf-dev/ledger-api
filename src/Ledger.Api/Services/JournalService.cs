@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Ledger.Api.Services;
 
-public class JournalService(LedgerDbContext db, CurrentUser user, TimeProvider clock)
+public class JournalService(LedgerDbContext db, AccountService accounts, CurrentUser user, TimeProvider clock)
 {
     /// <summary>
     /// Posts an entry at most once per idempotency key. Sending the same request
@@ -26,13 +26,7 @@ public class JournalService(LedgerDbContext db, CurrentUser user, TimeProvider c
         // The usual retry: the first attempt was saved but its response got lost.
         if (await FindByKeyAsync(idempotencyKey, ct) is { } earlier) return Replay(earlier, entry);
 
-        // Only finds this user's accounts, so someone else's account looks the same as
-        // one that doesn't exist.
-        var accountIds = entry.Lines.Select(l => l.AccountId).Distinct().ToList();
-        var known = await db.Accounts.Where(a => accountIds.Contains(a.Id)).Select(a => a.Id).ToListAsync(ct);
-        var missing = accountIds.Except(known).ToList();
-        if (missing.Count > 0)
-            throw new LedgerRuleException($"No such account: {string.Join(", ", missing)}.");
+        await accounts.RequireAsync(entry.Lines.Select(l => l.AccountId), ct);
 
         // The entry, its lines and the audit event are saved in one database
         // transaction: either everything is stored or nothing is.

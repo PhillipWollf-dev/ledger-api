@@ -37,6 +37,10 @@ public class JournalEntry
     public Guid? ReversesEntryId { get; private set; }
     /// <summary>The entry that cancels this one, if there is one.</summary>
     public JournalEntry? ReversedBy { get; private set; }
+    /// <summary>The schedule that posted this, if one did.</summary>
+    public Guid? RecurringEntryId { get; private set; }
+    /// <summary>The CSV import this came from, if it did.</summary>
+    public Guid? ImportId { get; private set; }
     public IReadOnlyList<JournalLine> Lines => _lines;
 
     private JournalEntry() { } // EF Core creates objects through this.
@@ -76,6 +80,21 @@ public class JournalEntry
         };
         for (var i = 0; i < lines.Count; i++)
             entry._lines.Add(new JournalLine(entry.Id, i + 1, lines[i]));
+        return entry;
+    }
+
+    /// <summary>The common two-line entry: one amount, debited to one account and credited to another.</summary>
+    public static JournalEntry Transfer(
+        Guid userId, DateOnly date, string description, Guid debitAccountId, Guid creditAccountId, decimal amount,
+        DateTimeOffset now, Guid? recurringEntryId = null, Guid? importId = null)
+    {
+        if (debitAccountId == creditAccountId)
+            throw new LedgerRuleException("The debit and credit accounts must be different.");
+        var entry = Create(
+            userId, date, description,
+            [new(debitAccountId, EntrySide.Debit, amount), new(creditAccountId, EntrySide.Credit, amount)], now);
+        entry.RecurringEntryId = recurringEntryId;
+        entry.ImportId = importId;
         return entry;
     }
 

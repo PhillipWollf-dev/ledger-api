@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Ledger.Api.Background;
 using Ledger.Api.Contracts;
 using Ledger.Api.Data;
 using Ledger.Api.Domain;
@@ -52,8 +53,13 @@ public class LedgerApi : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseSetting("ConnectionStrings:Ledger", ConnectionString);
         builder.UseSetting("Jwt:Key", JwtKey);
-        // Password hashing is slow by design. Fewer rounds here, because every test signs in.
-        builder.ConfigureServices(s => s.Configure<PasswordHasherOptions>(o => o.IterationCount = 1000));
+        builder.ConfigureServices(services =>
+        {
+            // Password hashing is slow by design. Fewer rounds here, because every test signs in.
+            services.Configure<PasswordHasherOptions>(o => o.IterationCount = 1000);
+            // Tests run the background job themselves, so it never posts at a surprising moment.
+            services.Remove(services.Single(s => s.ImplementationType == typeof(RecurringEntryWorker)));
+        });
     }
 }
 
@@ -127,13 +133,12 @@ public abstract class ApiTest(LedgerApi api) : IAsyncLifetime
         await Read<JournalEntryResponse>(await Post(date, debit, credit, amount), HttpStatusCode.Created);
 
     /// <summary>
-    /// Makes requests collide for certain. Sending them together isn't enough: one can
+    /// Makes requests (or anything else that writes) collide for certain. Sending them together isn't enough: one can
     /// finish before the next begins. So this locks the table against writes (reads still
     /// work), waits until every request has done its checks and is stuck at its write,
     /// then lets them all go.
     /// </summary>
-    protected async Task<HttpResponseMessage[]> Collide(
-        string table, int count, Func<int, Task<HttpResponseMessage>> send)
+    protected async Task<T[]> Collide<T>(string table, int count, Func<int, Task<T>> send)
     {
         await using var connection = new NpgsqlConnection(Api.ConnectionString);
         await connection.OpenAsync();

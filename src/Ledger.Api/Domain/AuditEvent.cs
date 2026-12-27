@@ -1,6 +1,9 @@
 namespace Ledger.Api.Domain;
 
-public enum AuditAction { AccountCreated, AccountUpdated, EntryPosted, EntryReversed }
+public enum AuditAction
+{
+    AccountCreated, AccountUpdated, EntryPosted, EntryReversed, RecurringCreated, RecurringStopped,
+}
 
 /// <summary>
 /// One line of history: who did what, and when. Written by LedgerDbContext in the
@@ -12,7 +15,7 @@ public class AuditEvent
     public Guid UserId { get; private set; }
     public DateTimeOffset OccurredAt { get; private set; }
     public AuditAction Action { get; private set; }
-    /// <summary>The account or entry it happened to.</summary>
+    /// <summary>The account, entry or schedule it happened to.</summary>
     public Guid EntityId { get; private set; }
     /// <summary>For updates, JSON like {"Name":{"from":"Old","to":"New"}}. Otherwise null.</summary>
     public string? Changes { get; private set; }

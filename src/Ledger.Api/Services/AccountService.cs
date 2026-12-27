@@ -24,6 +24,19 @@ public class AccountService(LedgerDbContext db, CurrentUser user, TimeProvider c
         return account;
     }
 
+    /// <summary>
+    /// Throws if any of these isn't one of the user's accounts. Someone else's account
+    /// looks the same as one that doesn't exist.
+    /// </summary>
+    public async Task RequireAsync(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var wanted = ids.Distinct().ToList();
+        var known = await db.Accounts.Where(a => wanted.Contains(a.Id)).Select(a => a.Id).ToListAsync(ct);
+        var missing = wanted.Except(known).ToList();
+        if (missing.Count > 0)
+            throw new LedgerRuleException($"No such account: {string.Join(", ", missing)}.");
+    }
+
     public enum UpdateResult { Updated, NotFound, ChangedByAnother, CodeTaken }
 
     public async Task<(UpdateResult Result, Account? Account)> UpdateAsync(

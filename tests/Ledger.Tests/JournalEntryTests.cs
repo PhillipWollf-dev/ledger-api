@@ -1,3 +1,4 @@
+using Ledger.Api.Data;
 using Ledger.Api.Domain;
 
 namespace Ledger.Tests;
@@ -76,6 +77,13 @@ public class JournalEntryTests
     [InlineData(AccountType.Income, EntrySide.Credit)]
     public void Each_account_type_has_its_normal_side(AccountType type, EntrySide expected) =>
         Assert.Equal(expected, type.NormalSide());
+
+    [Fact]
+    public void Clock_never_gives_a_digit_PostgreSQL_would_drop()
+    {
+        var clock = new DatabaseClock();
+        Assert.All(Enumerable.Range(0, 1000), _ => Assert.Equal(0, clock.GetUtcNow().Ticks % 10));
+    }
 
     [Fact]
     public void Reversal_defaults_to_today_but_never_before_the_original()

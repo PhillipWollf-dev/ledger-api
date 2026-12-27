@@ -4,9 +4,9 @@ A double-entry accounting service. Every movement of money is recorded as a debi
 account and an equal credit to another, so the books always balance.
 
 **Stack:** C# / .NET 10 (LTS), ASP.NET Core Web API, ASP.NET Core Identity + JWT, Entity
-Framework Core, PostgreSQL 16, xUnit + Testcontainers.
+Framework Core, PostgreSQL 16, CsvHelper, xUnit + Testcontainers.
 
-> **Status: stage 3 of 6.** Not ready for the public internet yet: rate limiting comes with
+> **Status: stage 4 of 6.** Not ready for the public internet yet: rate limiting comes with
 > deployment in stage 6.
 
 ## Run it
@@ -52,16 +52,33 @@ dotnet test    # starts its own throwaway PostgreSQL, so only Docker has to be r
 | `POST /api/journal-entries/{id}/reverse` | Cancel an entry with its mirror image |
 | `GET /api/journal-entries?from=&to=&accountId=&page=&pageSize=` | List entries, newest first |
 | `GET /api/journal-entries/{id}` | Get one entry |
+| `POST /api/recurring-entries` | Schedule a weekly, monthly or yearly entry. Needs an `Idempotency-Key` header |
+| `GET /api/recurring-entries`, `GET /api/recurring-entries/{id}` | List schedules, get one |
+| `POST /api/recurring-entries/{id}/stop` | Stop a schedule. Posted entries stay |
+| `POST /api/imports` | Import entries from a CSV file (form field `file`) |
 | `GET /api/audit-log?entityId=&page=&pageSize=` | Every change to your books, newest first |
 
 Errors are JSON [problem details](https://www.rfc-editor.org/rfc/rfc9457): **400** the request
 is malformed, **401** no valid token, **404** not found (or someone else's), **409** it
 conflicts with what's already there (a taken code or email, an old `version`, an entry that's
-already reversed), **422** the request is valid JSON but breaks an accounting rule.
+already reversed), **413** the file is too big, **422** the request is valid JSON but breaks an accounting rule.
 
 **Retrying safely:** make a new `Idempotency-Key` (a GUID) for each new entry, and send the same
 key again if you didn't get an answer. You get the original entry back, plus the header
 `Idempotency-Replayed: true`.
+
+### CSV format
+
+```csv
+date,description,debit,credit,amount
+2026-01-01,January salary,1000,4000,3000
+2026-01-02,"Rent, flat 2",5000,1000,1200.50
+```
+
+`debit` and `credit` are account codes. Columns can be in any order. The limits are 1 MB and 5,000
+rows, saved as UTF-8. If any row is wrong, nothing is imported and the answer lists the lines to
+fix. **Excel often changes dates to its own format when it saves a CSV.** Set the date column's
+format to `yyyy-mm-dd` first.
 
 ## Design decisions
 
@@ -95,6 +112,22 @@ key again if you didn't get an answer. You get the original entry back, plus the
   that reports for past periods don't change. An entry can be reversed once. Triggers refuse
   `UPDATE` and `DELETE` on entries, lines and the audit log, even from a script. (A database
   administrator can still disable a trigger; in production the app should use a lesser role.)
+- **The background job can run twice, or not at all for a week.** What's due is in the database,
+  not in memory. Posting an entry and moving the schedule on is one transaction, and a unique
+  index allows one entry per schedule and date. So a restart loses nothing, two servers can't
+  double-post, and missed dates are caught up. (On hosting that puts idle apps to sleep, entries
+  arrive when it wakes, with the right dates.)
+- **The job acts as one user at a time.** It looks across users only to find which schedules are
+  due, then sets the owner for each, so the normal ownership filter applies to its work.
+  `CurrentUser.ActAs` refuses to run during a web request.
+- **Schedule dates count from the start date**, so the 31st becomes 28 February and then goes
+  back to 31 March. "Today" is UTC. Schedules have one debit and one credit, and can't be
+  edited: stop one and create another.
+- **An import is all or nothing, and the file is its own idempotency key.** Its SHA-256 hash is
+  unique per user, so uploading it twice posts it once. A file with *some* of the same rows is a
+  different file, so those rows are posted again.
+- **CSV dates and amounts have one accepted format.** `03/04/2026` is March or April depending on
+  the country, and guessing wrong would put money in the wrong month.
 - **The audit log is written in `SaveChanges`**, in the same transaction as the change, so no
   code path can forget it and a failed change leaves no trace.
 - **Money is `decimal` in C# and `numeric` in PostgreSQL.** Both are exact; `double` is not.
@@ -111,6 +144,6 @@ key again if you didn't get an answer. You get the original entry back, plus the
 - [x] **1. Accounts, journal entries, balances**
 - [x] **2. Login (Identity + JWT); each user sees only their own books**
 - [x] **3. Idempotency keys, optimistic concurrency, reversing entries, audit log**
-- [ ] 4. Recurring entries in the background, CSV import
+- [x] **4. Recurring entries in the background, CSV import**
 - [ ] 5. Trial balance, income statement, balance sheet
 - [ ] 6. CI, rate limiting, deploy to Azure

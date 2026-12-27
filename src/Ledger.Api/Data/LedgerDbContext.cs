@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Ledger.Api.Data;
 
 /// <summary>
-/// Every query for accounts, entries or audit events is limited to the signed-in user by the
+/// Every query for a user's data is limited to the signed-in user by the
 /// query filters below. Nobody has to remember a "WHERE UserId = …", and with no
 /// user signed in the queries return nothing.
 ///
@@ -20,6 +20,8 @@ public class LedgerDbContext(
 {
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
+    public DbSet<RecurringEntry> RecurringEntries => Set<RecurringEntry>();
+    public DbSet<Import> Imports => Set<Import>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
 
     // The filters read this property each time a query runs, not once at startup.
@@ -70,6 +72,16 @@ public class LedgerDbContext(
                 events.Add(new(entry.UserId, now, AuditAction.EntryReversed, reversed, null));
         }
 
+        foreach (var change in ChangeTracker.Entries<RecurringEntry>())
+        {
+            var schedule = change.Entity;
+            if (change.State == EntityState.Added)
+                events.Add(new(schedule.UserId, now, AuditAction.RecurringCreated, schedule.Id, null));
+            // Moving on to the next date isn't logged: the entry it posts is.
+            else if (change.State == EntityState.Modified && change.Property(r => r.StoppedAt).IsModified)
+                events.Add(new(schedule.UserId, now, AuditAction.RecurringStopped, schedule.Id, null));
+        }
+
         AuditEvents.AddRange(events);
     }
 
@@ -104,7 +116,40 @@ public class LedgerDbContext(
             // One-to-one, so EF Core also makes ReversesEntryId unique: one reversal per entry.
             entry.HasOne<JournalEntry>().WithOne(e => e.ReversedBy)
                 .HasForeignKey<JournalEntry>(e => e.ReversesEntryId).OnDelete(DeleteBehavior.Restrict);
+            // A schedule can post each date only once, even if two servers try.
+            entry.HasIndex(e => new { e.RecurringEntryId, e.Date }).IsUnique();
+            entry.HasOne<RecurringEntry>().WithMany()
+                .HasForeignKey(e => e.RecurringEntryId).OnDelete(DeleteBehavior.Restrict);
+            entry.HasOne<Import>().WithMany().HasForeignKey(e => e.ImportId).OnDelete(DeleteBehavior.Restrict);
             entry.HasMany(e => e.Lines).WithOne().HasForeignKey(l => l.JournalEntryId);
+        });
+
+        model.Entity<RecurringEntry>(recurring =>
+        {
+            recurring.HasQueryFilter(r => r.UserId == CurrentUserId);
+            recurring.HasOne<AppUser>().WithMany().HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Restrict);
+            recurring.HasOne<Account>().WithMany()
+                .HasForeignKey(r => r.DebitAccountId).OnDelete(DeleteBehavior.Restrict);
+            recurring.HasOne<Account>().WithMany()
+                .HasForeignKey(r => r.CreditAccountId).OnDelete(DeleteBehavior.Restrict);
+            recurring.Property(r => r.Id).ValueGeneratedNever();
+            recurring.Property(r => r.Description).HasMaxLength(JournalEntry.MaxDescriptionLength);
+            recurring.Property(r => r.Amount).HasPrecision(14, 2);
+            recurring.Property(r => r.Frequency).HasConversion<string>().HasMaxLength(10);
+            recurring.Property(r => r.IdempotencyKey).HasMaxLength(JournalEntry.MaxIdempotencyKeyLength);
+            recurring.HasIndex(r => new { r.UserId, r.IdempotencyKey }).IsUnique();
+            recurring.HasIndex(r => r.NextDate); // the background job looks for due ones
+            // The job and the owner can change a schedule at the same moment.
+            recurring.Property<uint>("Version").IsRowVersion();
+        });
+
+        model.Entity<Import>(import =>
+        {
+            import.HasQueryFilter(i => i.UserId == CurrentUserId);
+            import.HasOne<AppUser>().WithMany().HasForeignKey(i => i.UserId).OnDelete(DeleteBehavior.Restrict);
+            import.Property(i => i.Id).ValueGeneratedNever();
+            import.Property(i => i.FileHash).HasMaxLength(64);
+            import.HasIndex(i => new { i.UserId, i.FileHash }).IsUnique();
         });
 
         model.Entity<AuditEvent>(audit =>

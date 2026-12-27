@@ -20,7 +20,7 @@ public class IdempotencyTests(LedgerApi api) : ApiTest(api)
         var first = await Read<JournalEntryResponse>(firstResponse, HttpStatusCode.Created);
         var retry = await Read<JournalEntryResponse>(retryResponse, HttpStatusCode.Created);
 
-        Assert.Equal(first.Id, retry.Id);
+        Assert.Equal((first.Id, first.CreatedAt), (retry.Id, retry.CreatedAt));
         Assert.Equal(first.Lines, retry.Lines);
         Assert.False(firstResponse.Headers.Contains("Idempotency-Replayed"));
         Assert.True(retryResponse.Headers.Contains("Idempotency-Replayed"));

@@ -29,10 +29,11 @@ public record JournalLineResponse(Guid AccountId, EntrySide Side, decimal Amount
 
 public record JournalEntryResponse(
     Guid Id, DateOnly Date, string Description, DateTimeOffset CreatedAt,
-    Guid? ReversesEntryId, Guid? ReversedByEntryId, IReadOnlyList<JournalLineResponse> Lines)
+    Guid? ReversesEntryId, Guid? ReversedByEntryId, Guid? RecurringEntryId, Guid? ImportId,
+    IReadOnlyList<JournalLineResponse> Lines)
 {
     public static JournalEntryResponse From(JournalEntry e) => new(
-        e.Id, e.Date, e.Description, e.CreatedAt, e.ReversesEntryId, e.ReversedBy?.Id,
+        e.Id, e.Date, e.Description, e.CreatedAt, e.ReversesEntryId, e.ReversedBy?.Id, e.RecurringEntryId, e.ImportId,
         [.. e.Lines.OrderBy(l => l.LineNumber).Select(l => new JournalLineResponse(l.AccountId, l.Side, l.Amount))]);
 }
 

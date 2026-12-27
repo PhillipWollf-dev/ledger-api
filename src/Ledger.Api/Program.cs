@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Ledger.Api;
 using Ledger.Api.Auth;
+using Ledger.Api.Background;
 using Ledger.Api.Data;
 using Ledger.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -21,7 +22,13 @@ builder.Services.AddDbContext<LedgerDbContext>(options =>
 // Scoped = one per HTTP request, the same lifetime as the DbContext they use.
 builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<JournalService>();
-builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<RecurringEntryService>();
+builder.Services.AddScoped<ImportService>();
+builder.Services.AddSingleton<TimeProvider, DatabaseClock>();
+
+// Lives as long as the app, so it makes its own scope for each piece of work.
+builder.Services.AddSingleton<RecurringEntryPoster>();
+builder.Services.AddHostedService<RecurringEntryWorker>();
 
 // Identity stores users and checks passwords. JWT carries "who you are" on each request.
 builder.Services.AddHttpContextAccessor();
