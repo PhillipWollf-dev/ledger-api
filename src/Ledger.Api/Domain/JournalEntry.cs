@@ -1,0 +1,90 @@
+using System.Globalization;
+
+namespace Ledger.Api.Domain;
+
+/// <summary>One line of a new entry, before it has been validated.</summary>
+public readonly record struct NewLine(Guid AccountId, EntrySide Side, decimal Amount);
+
+/// <summary>
+/// One balanced movement of money. The only way to build one is
+/// <see cref="Create"/>, so an unbalanced entry can't exist in memory. A
+/// trigger in the database (see the migrations) enforces the same rule for
+/// anything that writes without going through this class.
+/// </summary>
+public class JournalEntry
+{
+    public const int MaxDescriptionLength = 200;
+    public const int MaxLines = 100;
+    public const decimal MaxAmount = 999_999_999_999.99m;
+
+    private readonly List<JournalLine> _lines = [];
+
+    public Guid Id { get; private set; }
+    /// <summary>The day it counts for in reports. A date, not a time.</summary>
+    public DateOnly Date { get; private set; }
+    public string Description { get; private set; } = null!;
+    /// <summary>When it was recorded, which can be later than <see cref="Date"/>.</summary>
+    public DateTimeOffset CreatedAt { get; private set; }
+    public IReadOnlyList<JournalLine> Lines => _lines;
+
+    private JournalEntry() { } // EF Core creates objects through this.
+
+    public static JournalEntry Create(
+        DateOnly date, string description, IReadOnlyList<NewLine> lines, DateTimeOffset now)
+    {
+        description = Text.Clean(description, "A description", MaxDescriptionLength);
+        if (lines.Count is < 2 or > MaxLines)
+            throw new LedgerRuleException($"An entry needs 2-{MaxLines} lines.");
+
+        foreach (var line in lines)
+        {
+            // Direction comes from Side, so a negative amount is always a mistake.
+            if (line.Amount is <= 0 or > MaxAmount)
+                throw new LedgerRuleException($"Every amount must be more than 0 and at most {Format(MaxAmount)}.");
+            // Reject 10.005 instead of rounding it: a ledger must never change an amount silently.
+            if (decimal.Round(line.Amount, 2) != line.Amount)
+                throw new LedgerRuleException("Amounts can have at most 2 decimal places.");
+        }
+
+        var debits = lines.Where(l => l.Side == EntrySide.Debit).Sum(l => l.Amount);
+        var credits = lines.Where(l => l.Side == EntrySide.Credit).Sum(l => l.Amount);
+        if (debits != credits)
+            throw new LedgerRuleException(
+                $"Debits must equal credits. Debits are {Format(debits)} and credits are {Format(credits)}.");
+
+        var entry = new JournalEntry
+        {
+            Id = Guid.CreateVersion7(),
+            Date = date,
+            Description = description,
+            CreatedAt = now,
+        };
+        for (var i = 0; i < lines.Count; i++)
+            entry._lines.Add(new JournalLine(entry.Id, i + 1, lines[i]));
+        return entry;
+    }
+
+    private static string Format(decimal amount) => amount.ToString("0.00", CultureInfo.InvariantCulture);
+}
+
+/// <summary>One side of an entry: this much, to this account.</summary>
+public class JournalLine
+{
+    public Guid JournalEntryId { get; private set; }
+    /// <summary>1, 2, 3… so lines come back in the order they were sent.</summary>
+    public int LineNumber { get; private set; }
+    public Guid AccountId { get; private set; }
+    public EntrySide Side { get; private set; }
+    public decimal Amount { get; private set; }
+
+    private JournalLine() { } // EF Core creates objects through this.
+
+    internal JournalLine(Guid entryId, int lineNumber, NewLine line)
+    {
+        JournalEntryId = entryId;
+        LineNumber = lineNumber;
+        AccountId = line.AccountId;
+        Side = line.Side;
+        Amount = line.Amount;
+    }
+}

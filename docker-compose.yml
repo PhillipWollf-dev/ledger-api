@@ -1,0 +1,16 @@
+# Local development database. Port 5433, so it can run next to ByteWollf's (5432).
+# The password only protects a database on your own machine; production gets its own.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ledger_local_dev
+      POSTGRES_DB: ledger
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ledger-data:/var/lib/postgresql/data
+
+volumes:
+  ledger-data:
