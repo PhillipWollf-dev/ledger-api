@@ -12,9 +12,18 @@ public record CreateAccountRequest
     public required AccountType Type { get; init; }
 }
 
-public record AccountResponse(Guid Id, string Code, string Name, AccountType Type, DateTimeOffset CreatedAt)
+public record UpdateAccountRequest
 {
-    public static AccountResponse From(Account a) => new(a.Id, a.Code, a.Name, a.Type, a.CreatedAt);
+    public required string Code { get; init; }
+    public required string Name { get; init; }
+    /// <summary>The version you last read. If the account has changed since, you get 409.</summary>
+    public required uint Version { get; init; }
+}
+
+public record AccountResponse(
+    Guid Id, string Code, string Name, AccountType Type, DateTimeOffset CreatedAt, uint Version)
+{
+    public static AccountResponse From(Account a) => new(a.Id, a.Code, a.Name, a.Type, a.CreatedAt, a.Version);
 }
 
 /// <param name="Balance">

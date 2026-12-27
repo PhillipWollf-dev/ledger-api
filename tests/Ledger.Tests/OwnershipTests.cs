@@ -29,6 +29,16 @@ public class OwnershipTests(LedgerApi api) : ApiTest(api)
             Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync(url)).StatusCode);
         }
 
+        await Read<ProblemDetails>(
+            await stranger.PutAsJsonAsync(
+                $"/api/accounts/{checking.Id}", new { code = "1", name = "Stolen", version = checking.Version }),
+            HttpStatusCode.NotFound);
+        await Read<ProblemDetails>(
+            await stranger.PostAsJsonAsync($"/api/journal-entries/{entry.Id}/reverse", new { }),
+            HttpStatusCode.NotFound);
+
+        var log = await stranger.GetFromJsonAsync<AuditLogPage>("/api/audit-log", LedgerApi.Json);
+        Assert.Equal(0, log!.TotalCount);
         Assert.Empty((await stranger.GetFromJsonAsync<List<AccountResponse>>("/api/accounts", LedgerApi.Json))!);
         Assert.Empty((await stranger.GetFromJsonAsync<BalancesResponse>(
             "/api/accounts/balances?asOf=2026-12-31", LedgerApi.Json))!.Accounts);
@@ -49,7 +59,7 @@ public class OwnershipTests(LedgerApi api) : ApiTest(api)
             await stranger.PostAsJsonAsync("/api/accounts", new { code = "1", name = "Mine", type = "Asset" }),
             HttpStatusCode.Created);
 
-        var response = await stranger.PostAsJsonAsync("/api/journal-entries", new
+        var response = await Post(new
         {
             date = "2026-01-01",
             description = "Take the money",
@@ -58,7 +68,7 @@ public class OwnershipTests(LedgerApi api) : ApiTest(api)
                 new { accountId = mine.Id, side = "Debit", amount = 100 },
                 new { accountId = victims.Id, side = "Credit", amount = 100 },
             },
-        });
+        }, client: stranger);
 
         var problem = await Read<ProblemDetails>(response, HttpStatusCode.UnprocessableEntity);
         Assert.Equal($"No such account: {victims.Id}.", problem.Detail);

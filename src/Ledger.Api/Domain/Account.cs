@@ -31,6 +31,11 @@ public class Account
     public string Name { get; private set; } = null!;
     public AccountType Type { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
+    /// <summary>
+    /// Changes on every update. An update must name the version it's based on, so
+    /// two people editing at once can't silently overwrite each other.
+    /// </summary>
+    public uint Version { get; private set; }
 
     private Account() { } // EF Core creates objects through this.
 
@@ -41,10 +46,20 @@ public class Account
         {
             Id = Guid.CreateVersion7(),
             UserId = userId,
-            Code = Text.Clean(code, "An account code", MaxCodeLength),
-            Name = Text.Clean(name, "An account name", MaxNameLength),
+            Code = CleanCode(code),
+            Name = CleanName(name),
             Type = type,
             CreatedAt = now,
         };
     }
+
+    /// <summary>The type can't change: it would flip the meaning of every entry already posted.</summary>
+    public void Update(string code, string name)
+    {
+        Code = CleanCode(code);
+        Name = CleanName(name);
+    }
+
+    private static string CleanCode(string code) => Text.Clean(code, "An account code", MaxCodeLength);
+    private static string CleanName(string name) => Text.Clean(name, "An account name", MaxNameLength);
 }

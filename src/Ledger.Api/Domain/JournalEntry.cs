@@ -10,10 +10,14 @@ public readonly record struct NewLine(Guid AccountId, EntrySide Side, decimal Am
 /// <see cref="Create"/>, so an unbalanced entry can't exist in memory. A
 /// trigger in the database (see the migrations) enforces the same rule for
 /// anything that writes without going through this class.
+///
+/// Once posted it never changes. A mistake is cancelled by a second entry
+/// (<see cref="CreateReversal"/>), so the history shows both.
 /// </summary>
 public class JournalEntry
 {
     public const int MaxDescriptionLength = 200;
+    public const int MaxIdempotencyKeyLength = 100;
     public const int MaxLines = 100;
     public const decimal MaxAmount = 999_999_999_999.99m;
 
@@ -27,12 +31,19 @@ public class JournalEntry
     public string Description { get; private set; } = null!;
     /// <summary>When it was recorded, which can be later than <see cref="Date"/>.</summary>
     public DateTimeOffset CreatedAt { get; private set; }
+    /// <summary>The caller's unique id for the request that posted this. Null on reversals.</summary>
+    public string? IdempotencyKey { get; private set; }
+    /// <summary>The entry this one cancels, if it's a reversal.</summary>
+    public Guid? ReversesEntryId { get; private set; }
+    /// <summary>The entry that cancels this one, if there is one.</summary>
+    public JournalEntry? ReversedBy { get; private set; }
     public IReadOnlyList<JournalLine> Lines => _lines;
 
     private JournalEntry() { } // EF Core creates objects through this.
 
     public static JournalEntry Create(
-        Guid userId, DateOnly date, string description, IReadOnlyList<NewLine> lines, DateTimeOffset now)
+        Guid userId, DateOnly date, string description, IReadOnlyList<NewLine> lines, DateTimeOffset now,
+        string? idempotencyKey = null)
     {
         description = Text.Clean(description, "A description", MaxDescriptionLength);
         if (lines.Count is < 2 or > MaxLines)
@@ -61,11 +72,55 @@ public class JournalEntry
             Date = date,
             Description = description,
             CreatedAt = now,
+            IdempotencyKey = idempotencyKey,
         };
         for (var i = 0; i < lines.Count; i++)
             entry._lines.Add(new JournalLine(entry.Id, i + 1, lines[i]));
         return entry;
     }
+
+    /// <summary>
+    /// The mirror image of this entry: every debit becomes a credit and the other
+    /// way round, so together they add up to nothing.
+    /// </summary>
+    /// <param name="date">
+    /// Defaults to today, not the original's date, so reports for past periods don't change.
+    /// </param>
+    public JournalEntry CreateReversal(DateOnly? date, string? description, DateTimeOffset now)
+    {
+        if (ReversesEntryId is not null)
+            throw new LedgerRuleException("A reversal can't be reversed. Post the original entry again instead.");
+
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        var reversalDate = date ?? (today > Date ? today : Date);
+        if (reversalDate < Date)
+            throw new LedgerRuleException($"A reversal can't be dated before the entry it reverses ({Date:yyyy-MM-dd}).");
+
+        if (description is null)
+        {
+            description = $"Reversal of: {Description}";
+            if (description.Length > MaxDescriptionLength)
+            {
+                // An emoji is two chars. Don't cut one in half: that isn't valid text.
+                var end = char.IsHighSurrogate(description[MaxDescriptionLength - 1])
+                    ? MaxDescriptionLength - 1 : MaxDescriptionLength;
+                description = description[..end];
+            }
+        }
+
+        var mirrored = Lines.OrderBy(l => l.LineNumber).Select(l => new NewLine(
+            l.AccountId, l.Side == EntrySide.Debit ? EntrySide.Credit : EntrySide.Debit, l.Amount));
+        var reversal = Create(UserId, reversalDate, description, [.. mirrored], now);
+        reversal.ReversesEntryId = Id;
+        return reversal;
+    }
+
+    /// <summary>Whether two entries say the same thing, ignoring their ids and when they were recorded.</summary>
+    public bool HasSameContentAs(JournalEntry other) =>
+        Date == other.Date
+        && Description == other.Description
+        && Lines.OrderBy(l => l.LineNumber).Select(l => (l.AccountId, l.Side, l.Amount))
+            .SequenceEqual(other.Lines.OrderBy(l => l.LineNumber).Select(l => (l.AccountId, l.Side, l.Amount)));
 
     private static string Format(decimal amount) => amount.ToString("0.00", CultureInfo.InvariantCulture);
 }

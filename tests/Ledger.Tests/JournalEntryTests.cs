@@ -76,4 +76,27 @@ public class JournalEntryTests
     [InlineData(AccountType.Income, EntrySide.Credit)]
     public void Each_account_type_has_its_normal_side(AccountType type, EntrySide expected) =>
         Assert.Equal(expected, type.NormalSide());
+
+    [Fact]
+    public void Reversal_defaults_to_today_but_never_before_the_original()
+    {
+        var now = new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+        JournalEntry On(DateOnly date) =>
+            JournalEntry.Create(User, date, "x", [Debit(Rent, 1m), Credit(Checking, 1m)], now);
+
+        Assert.Equal(new(2026, 3, 1), On(new(2026, 1, 1)).CreateReversal(null, null, now).Date);
+        Assert.Equal(new(2026, 4, 1), On(new(2026, 4, 1)).CreateReversal(null, null, now).Date);
+    }
+
+    [Fact]
+    public void Long_description_is_shortened_for_the_reversal_without_splitting_an_emoji()
+    {
+        // "Reversal of: " is 13 characters, so the 200th falls in the middle of the emoji.
+        var description = new string('a', 186) + "\U0001F600";
+        var entry = JournalEntry.Create(
+            User, Date, description, [Debit(Rent, 1m), Credit(Checking, 1m)], DateTimeOffset.UnixEpoch);
+
+        var reversal = entry.CreateReversal(null, null, DateTimeOffset.UnixEpoch);
+        Assert.Equal("Reversal of: " + new string('a', 186), reversal.Description);
+    }
 }

@@ -61,7 +61,7 @@ public class JournalEntriesApiTests(LedgerApi api) : ApiTest(api)
         var checking = await CreateAccount(AccountType.Asset);
         var rent = await CreateAccount(AccountType.Expense);
 
-        var response = await Client.PostAsJsonAsync("/api/journal-entries", new
+        var response = await Post(new
         {
             date = "2026-01-01",
             description = "Off by a cent",
@@ -95,8 +95,11 @@ public class JournalEntriesApiTests(LedgerApi api) : ApiTest(api)
     [InlineData("""{ "description": "No date", "lines": [] }""")]
     public async Task Malformed_request_is_400(string json)
     {
-        var response = await Client.PostAsync(
-            "/api/journal-entries", new StringContent(json, Encoding.UTF8, "application/json"));
+        var response = await Client.SendAsync(new(HttpMethod.Post, "/api/journal-entries")
+        {
+            Headers = { { "Idempotency-Key", "a key" } }, // so the body is the only thing wrong
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        });
         await Read<ProblemDetails>(response, HttpStatusCode.BadRequest);
     }
 

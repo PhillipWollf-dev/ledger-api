@@ -1,9 +1,9 @@
 using Ledger.Api.Auth;
 using Ledger.Api.Contracts;
+using Ledger.Api.Data;
 using Ledger.Api.Domain;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace Ledger.Api.Services;
 
@@ -21,8 +21,7 @@ public class AuthService(UserManager<AppUser> users, SignInManager<AppUser> sign
         }
         // Identity checks for a duplicate first, but two requests at the same
         // moment can both pass that check. The unique index stops the second.
-        catch (DbUpdateException e) when (
-            e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        catch (DbUpdateException e) when (e.IsUniqueViolation())
         {
             return null;
         }

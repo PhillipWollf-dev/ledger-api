@@ -113,12 +113,50 @@ namespace Ledger.Api.Data.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "Code")
                         .IsUnique();
 
                     b.ToTable("Accounts");
+                });
+
+            modelBuilder.Entity("Ledger.Api.Domain.AuditEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Changes")
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("EntityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "EntityId");
+
+                    b.ToTable("AuditEvents");
                 });
 
             modelBuilder.Entity("Ledger.Api.Domain.JournalEntry", b =>
@@ -137,12 +175,25 @@ namespace Ledger.Api.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("ReversesEntryId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ReversesEntryId")
+                        .IsUnique();
+
                     b.HasIndex("UserId", "Date");
+
+                    b.HasIndex("UserId", "IdempotencyKey")
+                        .IsUnique();
 
                     b.ToTable("JournalEntries");
                 });
@@ -252,8 +303,22 @@ namespace Ledger.Api.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Ledger.Api.Domain.AuditEvent", b =>
+                {
+                    b.HasOne("Ledger.Api.Auth.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Ledger.Api.Domain.JournalEntry", b =>
                 {
+                    b.HasOne("Ledger.Api.Domain.JournalEntry", null)
+                        .WithOne("ReversedBy")
+                        .HasForeignKey("Ledger.Api.Domain.JournalEntry", "ReversesEntryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Ledger.Api.Auth.AppUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
@@ -306,6 +371,8 @@ namespace Ledger.Api.Data.Migrations
             modelBuilder.Entity("Ledger.Api.Domain.JournalEntry", b =>
                 {
                     b.Navigation("Lines");
+
+                    b.Navigation("ReversedBy");
                 });
 #pragma warning restore 612, 618
         }

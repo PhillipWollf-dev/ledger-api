@@ -13,7 +13,7 @@ public class DatabaseRulesTests(LedgerApi api) : ApiTest(api)
     {
         var debited = await CreateAccount(AccountType.Expense);
         var credited = await CreateAccount(AccountType.Asset);
-        var sql = Entry(out var id) + Line(id, 1, debited.Id, "Debit", debit) + Line(id, 2, credited.Id, "Credit", credit);
+        var sql = InsertEntry(out var id) + Line(id, 1, debited.Id, "Debit", debit) + Line(id, 2, credited.Id, "Credit", credit);
 
         if (accepted) await Run(sql);
         else await AssertRejected(sql);
@@ -21,17 +21,20 @@ public class DatabaseRulesTests(LedgerApi api) : ApiTest(api)
     }
 
     [Fact]
-    public async Task Entry_without_lines_is_rejected() => await AssertRejected(Entry(out _));
+    public async Task Entry_without_lines_is_rejected() => await AssertRejected(InsertEntry(out _));
 
-    [Fact]
-    public async Task Changing_or_removing_one_line_is_rejected()
+    [Theory]
+    [InlineData("""UPDATE "JournalLines" SET "Amount" = 11""")]
+    [InlineData("""DELETE FROM "JournalLines" """)]
+    [InlineData("""UPDATE "JournalEntries" SET "Description" = 'Something else'""")]
+    [InlineData("""DELETE FROM "JournalEntries" """)]
+    [InlineData("""UPDATE "AuditEvents" SET "OccurredAt" = now()""")]
+    [InlineData("""DELETE FROM "AuditEvents" """)]
+    public async Task History_cannot_be_changed_or_deleted(string sql)
     {
-        var debited = await CreateAccount(AccountType.Expense);
-        var credited = await CreateAccount(AccountType.Asset);
-        await Run(Entry(out var id) + Line(id, 1, debited.Id, "Debit", 10) + Line(id, 2, credited.Id, "Credit", 10));
-
-        await AssertRejected($"""UPDATE "JournalLines" SET "Amount" = 11 WHERE "JournalEntryId" = '{id}' AND "LineNumber" = 1;""");
-        await AssertRejected($"""DELETE FROM "JournalLines" WHERE "JournalEntryId" = '{id}' AND "LineNumber" = 1;""");
+        // Through the API, so there's at least one row in every table.
+        await Posted("2026-01-01", await CreateAccount(AccountType.Expense), await CreateAccount(AccountType.Asset), 10);
+        await AssertRejected(sql, PostgresErrorCodes.RestrictViolation);
     }
 
     [Fact]
@@ -39,11 +42,11 @@ public class DatabaseRulesTests(LedgerApi api) : ApiTest(api)
     {
         var account = await CreateAccount(AccountType.Asset);
         await AssertRejected(
-            Entry(out var id) + Line(id, 1, account.Id, "Debit", -5) + Line(id, 2, account.Id, "Credit", -5));
+            InsertEntry(out var id) + Line(id, 1, account.Id, "Debit", -5) + Line(id, 2, account.Id, "Credit", -5));
     }
 
     // Only this file's own values go into these strings. Real code uses parameters.
-    private string Entry(out Guid id)
+    private string InsertEntry(out Guid id)
     {
         id = Guid.NewGuid();
         return $"""INSERT INTO "JournalEntries" ("Id", "UserId", "Date", "Description", "CreatedAt") VALUES ('{id}', '{User.Id}', '2026-01-01', 'Raw SQL', now());""";
@@ -62,9 +65,9 @@ public class DatabaseRulesTests(LedgerApi api) : ApiTest(api)
         await transaction.CommitAsync(); // the balance trigger runs here
     }
 
-    private async Task AssertRejected(string sql)
+    private async Task AssertRejected(string sql, string errorCode = PostgresErrorCodes.CheckViolation)
     {
         var error = await Assert.ThrowsAsync<PostgresException>(() => Run(sql));
-        Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
+        Assert.Equal(errorCode, error.SqlState);
     }
 }

@@ -3,7 +3,6 @@ using Ledger.Api.Contracts;
 using Ledger.Api.Data;
 using Ledger.Api.Domain;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace Ledger.Api.Services;
 
@@ -18,14 +17,39 @@ public class AccountService(LedgerDbContext db, CurrentUser user, TimeProvider c
         {
             await db.SaveChangesAsync(ct);
         }
-        // Let the unique index decide. Checking first ("does this code exist?")
-        // would let two requests at the same moment both pass the check.
-        catch (DbUpdateException e) when (
-            e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        catch (DbUpdateException e) when (e.IsUniqueViolation())
         {
             return null;
         }
         return account;
+    }
+
+    public enum UpdateResult { Updated, NotFound, ChangedByAnother, CodeTaken }
+
+    public async Task<(UpdateResult Result, Account? Account)> UpdateAsync(
+        Guid id, UpdateAccountRequest request, CancellationToken ct)
+    {
+        var account = await db.Accounts.SingleOrDefaultAsync(a => a.Id == id, ct);
+        if (account is null) return (UpdateResult.NotFound, null);
+        // Changed since the caller read it.
+        if (account.Version != request.Version) return (UpdateResult.ChangedByAnother, null);
+
+        account.Update(request.Code, request.Name);
+        try
+        {
+            // EF Core adds the version to the UPDATE: "WHERE Id = … AND xmin = …".
+            await db.SaveChangesAsync(ct);
+        }
+        // No row matched, so it changed in the instant since we read it above.
+        catch (DbUpdateConcurrencyException)
+        {
+            return (UpdateResult.ChangedByAnother, null);
+        }
+        catch (DbUpdateException e) when (e.IsUniqueViolation())
+        {
+            return (UpdateResult.CodeTaken, null);
+        }
+        return (UpdateResult.Updated, account);
     }
 
     public Task<List<Account>> ListAsync(CancellationToken ct) =>

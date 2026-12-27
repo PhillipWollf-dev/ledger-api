@@ -7,9 +7,11 @@ using Ledger.Api.Contracts;
 using Ledger.Api.Data;
 using Ledger.Api.Domain;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Testcontainers.PostgreSql;
 
 namespace Ledger.Tests;
@@ -50,6 +52,8 @@ public class LedgerApi : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseSetting("ConnectionStrings:Ledger", ConnectionString);
         builder.UseSetting("Jwt:Key", JwtKey);
+        // Password hashing is slow by design. Fewer rounds here, because every test signs in.
+        builder.ConfigureServices(s => s.Configure<PasswordHasherOptions>(o => o.IterationCount = 1000));
     }
 }
 
@@ -95,18 +99,61 @@ public abstract class ApiTest(LedgerApi api) : IAsyncLifetime
         return await Read<AccountResponse>(response, HttpStatusCode.Created);
     }
 
-    /// <summary>Posts a two-line entry that moves <paramref name="amount"/> between two accounts.</summary>
-    protected Task<HttpResponseMessage> Post(string date, AccountResponse debit, AccountResponse credit, decimal amount) =>
-        Client.PostAsJsonAsync("/api/journal-entries", new
+    /// <summary>A two-line entry that moves <paramref name="amount"/> between two accounts.</summary>
+    protected static object Entry(string date, AccountResponse debit, AccountResponse credit, decimal amount) => new
+    {
+        date,
+        description = "Test entry",
+        lines = new object[]
         {
-            date,
-            description = "Test entry",
-            lines = new object[]
-            {
-                new { accountId = debit.Id, side = "Debit", amount },
-                new { accountId = credit.Id, side = "Credit", amount },
-            },
+            new { accountId = debit.Id, side = "Debit", amount },
+            new { accountId = credit.Id, side = "Credit", amount },
+        },
+    };
+
+    /// <summary>Posts an entry with a new idempotency key, unless given one.</summary>
+    protected Task<HttpResponseMessage> Post(object entry, string? key = null, HttpClient? client = null) =>
+        (client ?? Client).SendAsync(new(HttpMethod.Post, "/api/journal-entries")
+        {
+            Headers = { { "Idempotency-Key", key ?? Guid.NewGuid().ToString() } },
+            Content = JsonContent.Create(entry),
         });
+
+    protected Task<HttpResponseMessage> Post(string date, AccountResponse debit, AccountResponse credit, decimal amount) =>
+        Post(Entry(date, debit, credit, amount));
+
+    protected async Task<JournalEntryResponse> Posted(
+        string date, AccountResponse debit, AccountResponse credit, decimal amount) =>
+        await Read<JournalEntryResponse>(await Post(date, debit, credit, amount), HttpStatusCode.Created);
+
+    /// <summary>
+    /// Makes requests collide for certain. Sending them together isn't enough: one can
+    /// finish before the next begins. So this locks the table against writes (reads still
+    /// work), waits until every request has done its checks and is stuck at its write,
+    /// then lets them all go.
+    /// </summary>
+    protected async Task<HttpResponseMessage[]> Collide(
+        string table, int count, Func<int, Task<HttpResponseMessage>> send)
+    {
+        await using var connection = new NpgsqlConnection(Api.ConnectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var lockTable = new NpgsqlCommand($"LOCK TABLE \"{table}\" IN SHARE MODE", connection))
+            await lockTable.ExecuteNonQueryAsync();
+
+        var requests = Enumerable.Range(0, count).Select(send).ToArray();
+
+        await using var countWaiting = new NpgsqlCommand(
+            $"SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = '\"{table}\"'::regclass", connection);
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while ((long)(await countWaiting.ExecuteScalarAsync())! < count)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The requests never all reached their write.");
+            await Task.Delay(20);
+        }
+        await transaction.RollbackAsync();
+        return await Task.WhenAll(requests);
+    }
 
     protected async Task<decimal> Balance(AccountResponse account, string asOf) =>
         (await Client.GetFromJsonAsync<AccountBalanceResponse>(
